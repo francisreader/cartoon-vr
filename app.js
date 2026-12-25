@@ -1,6 +1,6 @@
 'use strict';
 {
-const VERSION = '0.3.0'; // raise with every build, and add a line to CHANGELOG.md
+const VERSION = '0.4.0'; // raise with every build, and add a line to CHANGELOG.md
 const $ = id => document.getElementById(id);
 const STYLES = [['springfield','Springfield'],['anime','Anime'],['fairytale','Fairy tale'],['steamboat','Steamboat 1928'],['comic','Comic book'],['pencil','Pencil']];
 const view = $('view'), g = view.getContext('2d', { alpha:false }), video = $('video'), glc = document.createElement('canvas');
@@ -79,6 +79,13 @@ function snap(h) { // small upright copy of the visible part of the picture
   const [W, H] = dims(source), cw = crop[2]*W, ch = crop[3]*H, k = h.size / Math.max(cw, ch), c = small[h.role] ||= document.createElement('canvas'), w = Math.round(cw*k), hh = Math.round(ch*k);
   if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh; } c.getContext('2d', { alpha:false }).drawImage(source, crop[0]*W, crop[1]*H, cw, ch, 0, 0, w, hh); return c;
 }
+// Exposure: read a 24 x 24 copy of the view now and then
+let lightAt = 0, lightC = null;
+function light(now) {
+  if (now < lightAt) return; const first = !lightAt; lightAt = now + (still ? 1e9 : 200); lightC ||= Object.assign(document.createElement('canvas'), { width:24, height:24 }).getContext('2d', { willReadFrequently:true });
+  const [W, H] = dims(source); lightC.drawImage(source, crop[0]*W, crop[1]*H, crop[2]*W, crop[3]*H, 0, 0, 24, 24); const d = lightC.getImageData(0, 0, 24, 24).data, v = [];
+  for (let i = 0; i < d.length; i += 4) v.push(d[i]*.299 + d[i+1]*.587 + d[i+2]*.114); v.sort((p, q) => p - q); engine.setLevels(v[12]/255*.9, v[563]/255*1.02, first);
+}
 function track(h, time) {
   if (!h.ready || h.busy || benching || !source || (still && h.seen) || performance.now() < (h.free || 0)) return; h.busy = true; h.sentGen = gen;
   // first time on this phone: try the graphics chip and the processor, and remember the faster one
@@ -89,9 +96,9 @@ function track(h, time) {
 /* ---------- camera and photo ---------- */
 const mirrored = () => !still && facing === 'user';
 const dims = s => [s.videoWidth || s.naturalWidth || s.width, s.videoHeight || s.naturalHeight || s.height];
-function reset() { gen++; faces.reset(); mask = null; engine?.clearMask(); if (engine) engine.frames = []; analysed = face.seen = body.seen = people = false; dirty = true; lastVideo = -1; thumbN = thumbAt = 0; speedAt = 0; shown = -1; $('speed').hidden = still; }
+function reset() { gen++; faces.reset(); mask = null; engine?.clearMask(); if (engine) engine.frames = []; analysed = face.seen = body.seen = people = false; dirty = true; lastVideo = -1; thumbN = thumbAt = 0; speedAt = 0; lightAt = 0; shown = -1; $('speed').hidden = still; }
 function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
-function show(name) { $('start').hidden = name !== 'start'; $('stage').hidden = name !== 'stage'; }
+function show(name) { $('stage').classList.toggle('still', still); $('start').hidden = name !== 'start'; $('stage').hidden = name !== 'stage'; }
 function begin() {
   try { engine ||= new CartoonEngine(glc); } catch (e) { console.error(e); problem('This browser cannot draw the effects', 'Try Chrome, with its latest update installed.'); return false; }
   show('stage'); choose(look); startTracker(); return true;
@@ -126,6 +133,9 @@ $('go').onclick = () => camera();
 $('flip').onclick = () => { if (recorder) return; if (!still) facing = facing === 'user' ? 'environment' : 'user'; camera(); };
 for (const id of ['file', 'file2']) $(id).onchange = e => { photo(e.target.files[0]); e.target.value = ''; };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('link').value); $('copy').textContent = 'Copied'; } catch { $('link').focus(); $('link').select(); } };
+if (!document.fullscreenEnabled) $('full').hidden = true;
+$('full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI:'hide' })).catch(() => { $('full').hidden = true; toast('Full screen is not available here.'); });
+document.addEventListener('fullscreenchange', () => { $('full').textContent = document.fullscreenElement ? 'Exit' : 'Full screen'; });
 $('fx').onclick = () => { effects = !effects; store.set('effects', effects); fxState(); dirty = true; };
 const fxState = () => { $('fx').setAttribute('aria-pressed', effects); $('fx').title = effects ? 'Cartoon eyes are on' : 'Cartoon eyes are off'; };
 fxState();
@@ -149,12 +159,13 @@ function render(now) {
   if (!source || !engine || document.hidden || !$('result').hidden || benching) return;
   const animated = look === 'steamboat' || look === 'fairytale' || look === 'pencil';
   if (still) { if (!dirty && !animated && thumbN > STYLES.length) return; if (!layout()) return; if (!engine.frames.length) engine.capture(source, crop, false, 0); track(face, 0); track(body, 0); }
-  else { if (video.readyState < 2 || video.currentTime === lastVideo || !layout()) return; lastVideo = video.currentTime; const t = performance.now();
+  else { const id = counting ? camFrames : video.currentTime; if (video.readyState < 2 || id === lastVideo || !layout()) return; /* each camera picture once */ lastVideo = id; const t = performance.now();
     engine.capture(video, crop, mirrored(), t); track(face, t); track(body, t);
     const want = face.ready && faces.past.at(-1)?.list.length ? Math.min(240, face.lag + (face.gap || 0) * .8) : 0; delay += (want - delay) * .15; }
   draw(engine.pick(still ? 0 : performance.now() - delay), now); dirty = false; if (!still) speedTick(now);
 }
 function draw(frame, now, mark = () => {}) {
+  light(now);
   const t = now / 1000, warp = effects ? LOOKS[look].eye : 0; faces.list = faces.at(frame.time);
   if (mask && !mask.list) { const l = faces.at(mask.time); if (l.length) mask.list = l; }
   const any = faces.list.length > 0; if (any) engine.setFeatures(faces.features(warp));
