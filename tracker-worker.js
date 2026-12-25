@@ -1,6 +1,6 @@
 // Runs off the main thread: finds faces (478 points) and labels skin / hair / clothes.
 // Nothing leaves the phone; both models are files of this page.
-let face, seg, tick = 0, prev = null, small;
+let face, seg, prev = null, small;
 const base = new URL('vendor/', self.location.href);
 
 async function bytes(name, onBytes) {
@@ -42,7 +42,7 @@ function analyse({ bitmap, still }) {
   const ts = last = Math.max(last + 1, Math.round(performance.now())), res = face.detectForVideo(view.canvas, ts);
   const faces = res.faceLandmarks.map(l => { const a = new Float32Array(956); l.forEach((p, i) => { a[i*2] = p.x; a[i*2+1] = p.y; }); return a; });
   const out = { type: 'result', faces, still }, move = faces.map(f => f.buffer);
-  if (still || cost < 60 || tick++ % 2 === 0) {
+  { // every frame: a mask from an older frame would sit beside a moving face
     seg.segmentForVideo(view.canvas, ts, r => {
       const m = r.categoryMask, w = m.width, h = m.height, c = m.getAsUint8Array(), rgba = new Uint8Array(w * h * 4);
       const keep = prev && !still && prev.length === rgba.length ? .25 : 0; let people = 0;
