@@ -61,7 +61,7 @@ function analyse({ bitmap, still }) {
       r.close?.();
     });
   }
-  cost = cost * .8 + (performance.now() - t0) * .2; out.bitmap = bitmap; move.push(bitmap); postMessage(out, move);
+  cost = cost * .8 + (performance.now() - t0) * .2; out.ms = cost; out.bitmap = bitmap; move.push(bitmap); postMessage(out, move);
 }
 
 onmessage = e => {

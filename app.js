@@ -11,7 +11,7 @@ let worker, trackerReady = false, busy = false, gen = 0, sentGen = 0, analysed =
 let painted = 0, shot = null, people = false, sent = -1, work = 800, times = [], dirty = true, thumbAt = 0, thumbN = 0, lastVideo = -1, crop = [0,0,1,1];
 
 /* ---------- styles row ---------- */
-$('styles').innerHTML = STYLES.map(([id, name]) => `<button role="radio" id="s-${id}" data-id="${id}"><canvas width="112" height="112"></canvas><span>${name}</span></button>`).join('');
+$('styles').innerHTML = STYLES.map(([id, name]) => `<button role="radio" id="s-${id}" data-id="${id}"><canvas width="112" height="112"></canvas><span>${name}</span><small hidden></small></button>`).join('');
 function choose(id, scroll = true) {
   look = id; store.set('look', id); dirty = true;
   for (const b of $('styles').children) { const on = b.dataset.id === id; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1;
@@ -23,6 +23,22 @@ addEventListener('keydown', e => { if ($('stage').hidden || !$('result').hidden)
 let sx = null, sy; view.onpointerdown = e => { sx = e.clientX; sy = e.clientY; };
 view.onpointerup = e => { if (sx === null) return; const dx = e.clientX - sx; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.clientY - sy) * 1.5) shift(dx < 0 ? 1 : -1); sx = null; };
 
+/* ---------- speed readout ---------- */
+// Pictures drawn per second (the camera itself gives at most 30), time to find faces, and working size.
+// Each style keeps its latest figure under its name so styles can be compared.
+let speedOn = store.get('speed', true), drawn = 0, speedAt = 0, speedLook = '', trackMs = 0;
+function speedState() { $('speed').setAttribute('aria-pressed', speedOn); if (!speedOn) $('speed').textContent = 'Speed'; for (const e of document.querySelectorAll('#styles small')) e.hidden = !speedOn || !e.textContent; }
+$('speed').onclick = () => { speedOn = !speedOn; store.set('speed', speedOn); speedAt = 0; if (speedOn) $('speed').textContent = 'Measuring'; speedState(); };
+function speedTick(now) {
+  if (still) { $('speed').hidden = true; return; } $('speed').hidden = false;
+  if (speedLook !== look || !speedAt || now - speedAt > 6000) { speedLook = look; speedAt = now; drawn = 0; return; }
+  drawn++; const s = (now - speedAt) / 1000; if (s < 1.5) return;
+  const fps = Math.round(drawn / s), seen = people || faces.list.length; speedAt = now; drawn = 0; if (!speedOn) return;
+  $('speed').textContent = `${fps} fps` + (trackerReady && seen ? ` · faces ${Math.round(trackMs)} ms` : '') + ` · ${work}p`;
+  const e = $('s-' + look).querySelector('small'); e.textContent = `${fps} fps`; e.hidden = false;
+}
+speedState();
+
 /* ---------- messages ---------- */
 let toastT; const toast = (t, ms = 2600) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, ms); };
 
@@ -33,7 +49,7 @@ function startTracker() {
     if (m.type === 'progress') { $('load').hidden = false; $('bar').style.width = m.value * 100 + '%'; }
     else if (m.type === 'ready') { trackerReady = true; dirty = true; $('load').hidden = true; }
     else if (m.type === 'failed') { $('load').hidden = true; $('fx').hidden = true; console.warn('tracker', m.message); toast('Face effects could not load. Styles still work.', 4000); }
-    else if (m.type === 'result') { busy = false; if (sentGen !== gen || !engine) { m.bitmap?.close(); return; } if (m.error) console.warn(m.error);
+    else if (m.type === 'result') { busy = false; if (m.ms) trackMs = m.ms; if (sentGen !== gen || !engine) { m.bitmap?.close(); return; } if (m.error) console.warn(m.error);
       faces.update(m.faces, mirrored(), view.width / view.height, still); if (m.mask) { engine.setMask(m.mask.data, m.mask.w, m.mask.h, m.mask.tone); people = m.people > .01; }
       shot?.close(); shot = still || !m.bitmap ? (m.bitmap?.close(), null) : m.bitmap; dirty = true; analysed = true; if (still) thumbN = thumbAt = 0; }
   };
@@ -124,7 +140,7 @@ function render(now) {
     engine.paint(id, t, true); c.getContext('2d').drawImage(glc, (view.width-s)/2, (view.height-s)/3, s, s, 0, 0, c.width, c.height); thumbAt = now + (thumbN < 7 ? 0 : 450);
   }
   engine.paint(look, t, true); g.drawImage(glc, 0, 0); if (effects) faces.draw(g, look, view.width, view.height);
-  painted = now; dirty = false; if (synced) frame.close(); if (!still) pace(now);
+  painted = now; dirty = false; if (synced) frame.close(); speedTick(now); if (!still) pace(now);
 }
 // Lower the working size on slower phones, raise it again when there is room
 function pace(now) { times.push(now); if (times.length < 45) return; const d = times.map((v, i) => v - times[i-1]).slice(1).sort((a, b) => a - b)[22]; times = [];
