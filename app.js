@@ -35,7 +35,7 @@ function startTracker() {
     else if (m.type === 'failed') { $('load').hidden = true; $('fx').hidden = true; console.warn('tracker', m.message); toast('Face effects could not load. Styles still work.', 4000); }
     else if (m.type === 'result') { busy = false; if (sentGen !== gen || !engine) { m.bitmap?.close(); return; } if (m.error) console.warn(m.error);
       faces.update(m.faces, mirrored(), view.width / view.height, still); if (m.mask) { engine.setMask(m.mask.data, m.mask.w, m.mask.h, m.mask.tone); people = m.people > .01; }
-      shot?.close(); shot = still || !m.bitmap ? (m.bitmap?.close(), null) : m.bitmap; dirty = true; analysed = true; }
+      shot?.close(); shot = still || !m.bitmap ? (m.bitmap?.close(), null) : m.bitmap; dirty = true; analysed = true; if (still) thumbN = thumbAt = 0; }
   };
   worker.onerror = e => { $('load').hidden = true; $('fx').hidden = true; console.warn('worker', e.message); };
   worker.postMessage({ type:'init' });
@@ -50,7 +50,7 @@ async function track() {
 /* ---------- camera and photo ---------- */
 const mirrored = () => !still && facing === 'user';
 const dims = s => [s.videoWidth || s.naturalWidth || s.width, s.videoHeight || s.naturalHeight || s.height];
-function reset() { gen++; faces.list = []; engine?.clearMask(); analysed = false; dirty = true; lastVideo = sent = -1; people = false; shot?.close(); shot = null; }
+function reset() { gen++; faces.list = []; engine?.clearMask(); analysed = false; dirty = true; lastVideo = sent = -1; people = false; shot?.close(); shot = null; thumbN = thumbAt = 0; }
 function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
 function show(name) { $('start').hidden = name !== 'start'; $('stage').hidden = name !== 'stage'; }
 function begin() {
@@ -114,7 +114,7 @@ function render(now) {
     else if ((people || faces.list.length) && analysed && now - painted < 3000) return;
     else { if (video.currentTime === lastVideo) return; lastVideo = video.currentTime; } }
   const animated = look === 'steamboat' || look === 'fairytale' || look === 'pencil';
-  if (still && !dirty && !animated) return;
+  if (still && !dirty && !animated && thumbN > STYLES.length) return;
   if (still) { if (!layout()) return; track(); }
   const t = now / 1000, warp = effects ? LOOKS[look].eye : 0;
   engine.setFeatures(faces.features(warp));
