@@ -8,17 +8,33 @@ const PTS = {
 };
 
 class Faces {
-  constructor() { this.list = []; this.map = document.createElement('canvas'); this.map.width = this.map.height = 512; this.g = this.map.getContext('2d'); }
-  // new landmarks (unmirrored 0..1); smoothed when the head is still, quick when it moves
-  update(faces, mirror, aspect, still) {
-    this.aspect = aspect;
-    this.list = faces.map(f => {
+  constructor() { this.list = []; this.map = document.createElement('canvas'); this.map.width = this.map.height = 256; this.past = []; this.g = this.map.getContext('2d'); }
+  // Results are kept with the time of the picture they came from; at() blends the two around a moment
+  reset() { this.list = []; this.past = []; }
+  add(time, faces, mirror, aspect) {
+    this.aspect = aspect; this.past = (this.past || []).filter(p => p.time < time).slice(-59); // long enough to cover the slower skin and hair result
+    const prev = this.past.at(-1);
+    this.past.push({ time, list: faces.map(f => {
       const a = new Float32Array(f); if (mirror) for (let i = 0; i < a.length; i += 2) a[i] = 1 - a[i];
-      const old = this.list.find(o => Math.hypot(o[2] - a[2], o[3] - a[3]) < .08);
-      if (old && !still) { const w = Math.hypot(a[454*2] - a[234*2], a[454*2+1] - a[234*2+1]) || .2, d = Math.hypot(old[2] - a[2], old[3] - a[3]) / w;
-        const k = Math.min(1, .35 + d * 12); for (let i = 0; i < a.length; i++) a[i] = old[i] + (a[i] - old[i]) * k; }
-      return a;
-    });
+      const old = prev && this.match(prev.list, a);
+      if (old) { const d = Math.hypot(old[2] - a[2], old[3] - a[3]) / (Math.hypot(a[908] - a[468], a[909] - a[469]) || .2), k = Math.min(1, .45 + d * 12); // calm jitter when still
+        for (let i = 0; i < a.length; i++) a[i] = old[i] + (a[i] - old[i]) * k; }
+      return a; }) });
+  }
+  match(list, a) { // same person in another result: the nearest nose tip, never one a face's width or more away
+    let best = null, d = Math.max(.12, Math.hypot(a[908] - a[468], a[909] - a[469])); for (const o of list) { const e = Math.hypot(o[2] - a[2], o[3] - a[3]); if (e < d) { d = e; best = o; } } return best; }
+  at(time) {
+    const p = this.past || []; if (!p.length) return []; let n = p.findIndex(q => q.time >= time);
+    if (n === 0) return p[0].list; if (n < 0) { if (p.length < 2) return p[0].list; n = p.length - 1; } // newer than the last result: carry its movement on briefly
+    const A = p[n-1], B = p[n], k = Math.min(1.8, (time - A.time) / (B.time - A.time));
+    return B.list.map(b => { const a = this.match(A.list, b); return a ? b.map((v, i) => a[i] + (v - a[i]) * k) : b; });
+  }
+  // Turn, scale and shift that carries the picture now back to where the head was at `then`
+  motion(now, then) {
+    const a = now[0], b = a && this.match(then, a); if (!b) return null; const A = this.aspect, ids = [10, 152, 234, 454]; let ax = 0, ay = 0, bx = 0, by = 0;
+    for (const i of ids) { ax += a[i*2]*A/4; ay += a[i*2+1]/4; bx += b[i*2]*A/4; by += b[i*2+1]/4; } let c = 0, s = 0, n = 0;
+    for (const i of ids) { const x = a[i*2]*A-ax, y = a[i*2+1]-ay, u = b[i*2]*A-bx, v = b[i*2+1]-by; c += x*u+y*v; s += x*v-y*u; n += x*x+y*y; } if (!n) return null; c /= n; s /= n;
+    return { turn: [c, -s/A, s*A, c], shift: [(bx - c*ax + s*ay)/A, by - s*ax - c*ay] };
   }
   eye(f, e) { // geometry in units of view height
     const A = this.aspect, X = i => f[i*2] * A, Y = i => f[i*2+1], w = Math.hypot(X(e.a) - X(e.b), Y(e.a) - Y(e.b));
@@ -31,11 +47,15 @@ class Faces {
     let d = r; for (let i = 0; i < 6; i++) { const s = 1 - Math.min(1, d/R)**2; d = r / (1 - k*s*s); } const m = r ? d/r : 1; return [q.x+dx*m, q.y+dy*m]; }
   ring(f, idx, q, k, W, H, g) { g.beginPath(); idx.forEach((i, n) => { let x = f[i*2]*this.aspect, y = f[i*2+1]; if (q) [x, y] = this.push(q, k, x, y); g[n ? 'lineTo' : 'moveTo'](x/this.aspect*W, y*H); }); }
   // red = lips, green = eyes, blue = open mouth
-  features(k) { const g = this.g, S = 512; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0,0,S,S); g.filter = 'none';
+  features(k) { const g = this.g, S = 256; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0,0,S,S); g.filter = 'none';
     for (const f of this.list) { this.ring(f, PTS.lips, null, 0, S, S, g); g.fillStyle = '#f00'; g.fill(); this.ring(f, PTS.mouth, null, 0, S, S, g); g.fillStyle = '#00f'; g.fill();
       for (const e of PTS.eyes) { this.ring(f, [...e.up, ...e.lo], this.eye(f, e), k, S, S, g); g.fillStyle = '#0f0'; g.fill(); } }
     return this.map; }
 
+  // drifting pixie dust
+  sparkle(g, W, H, t) { const h = (a, b) => { const v = Math.sin(a*127.1+b*311.7)*43758.5453; return v-Math.floor(v); }; g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = '#ffeda6';
+    for (let n = 0; n < 14; n++) { const y = h(n, 9)-t*(.012+.02*h(n, 5)), x = (h(n, 3)+.03*Math.sin(t*.6+n))*W, Y = (y-Math.floor(y))*H, r = H*.013*(.35+.65*(.5+.5*Math.sin(t*2.3+n*2.1)));
+      g.globalAlpha = .85; g.beginPath(); for (let i = 0; i < 8; i++) { const q = i*Math.PI/4, d = i%2 ? r*.16 : r; g.lineTo(x+Math.cos(q)*d, Y+Math.sin(q)*d); } g.fill(); g.globalAlpha = .18; g.beginPath(); g.arc(x, Y, r*.6, 0, 7); g.fill(); } g.restore(); }
   draw(g, look, W, H) {
     const fn = this['draw_' + look]; if (!fn) return;
     for (const f of this.list) { g.save(); g.scale(H, H); g.lineJoin = g.lineCap = 'round'; const es = PTS.eyes.map(e => ({ ...this.eye(f, e), e }));

@@ -8,7 +8,7 @@ A phone web app that redraws the live camera view as a cartoon. Six styles: Spri
 - `app.js`: camera, photo picker, style row, capture
 - `engine.js`: the WebGL2 renderer; each style is one entry in `LOOKS`
 - `faces.js`: cartoon eyes, eye enlarging, lips and mouth
-- `tracker-worker.js`: runs the face and body models off the main thread
+- `tracker-worker.js`: runs as two workers, one for faces and one for skin, hair and clothes. The picture never waits for them: `faces.js` lines their results up with the right frame
 - `vendor/`: MediaPipe Tasks Vision 0.10.21 and Google's face landmark and selfie multiclass models (Apache 2.0)
 
 ## Run it
@@ -18,6 +18,10 @@ There is no build step. Serve the folder and open it: `python3 -m http.server 80
 ## Hosts that refuse model files
 
 Some hosts do not serve `.task` or `.tflite` files. The worker then looks for a base64 copy next to each one. Make them with `for f in vendor/*.task vendor/*.tflite; do base64 -w0 $f > $f.b64.txt; done`.
+
+## Debug report
+
+The Debug button times each drawing step and both models, on the graphics chip and on the processor. On the claude.ai page, Send stores the report in the page's database under `reports`. Camera pictures are only included if ticked. Elsewhere, use Copy text.
 
 ## Add a style
 

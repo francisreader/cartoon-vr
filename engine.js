@@ -1,5 +1,6 @@
 // Cartoon renderer (WebGL2). Every camera frame goes through:
-//   input (crop, mirror, eye enlarge) -> temporal denoise -> edge directions
+//   capture (crop, mirror) into a short history of frames, so the picture shown can be
+//   matched to the moment a face was found in it -> eye enlarge -> temporal denoise -> edge directions
 //   -> colour flattening along those directions -> ink lines -> one style shader
 'use strict';
 
@@ -24,15 +25,17 @@ vec2 tangent(vec2 u){
 }`;
 
 const SHADERS = {
-input: HEAD + `
-uniform sampler2D uSrc; uniform vec4 uCrop; uniform float uMirror,uAspect; uniform vec4 uEye[6];
+capture: HEAD + `
+uniform sampler2D uSrc; uniform vec4 uCrop; uniform float uMirror;
+void main(){ vec2 u=uv; if(uMirror>.5) u.x=1.-u.x; o=vec4(texture(uSrc,uCrop.xy+u*uCrop.zw).rgb,1.); }`,
+warp: HEAD + `
+uniform sampler2D uSrc; uniform float uAspect; uniform vec4 uEye[6];
 void main(){
   vec2 u=uv;
   for(int i=0;i<6;i++){ vec4 e=uEye[i]; if(e.w<=0.) continue;
     vec2 d=(u-e.xy)*vec2(uAspect,1.); float r=length(d)/e.z;
     if(r<1.){ float q=1.-r*r; u=e.xy+(u-e.xy)*(1.-e.w*q*q); } }
-  if(uMirror>.5) u.x=1.-u.x;
-  o=vec4(texture(uSrc,uCrop.xy+u*uCrop.zw).rgb,1.);
+  o=vec4(texture(uSrc,u).rgb,1.);
 }`,
 temporal: HEAD + `
 uniform sampler2D uCur,uPrev; uniform float uKeep;
@@ -73,16 +76,16 @@ stroke: HEAD + FLOW + `
 uniform sampler2D uImg;
 void main(){ float s=texture(uImg,uv).r,w=1.;
   for(int j=-1;j<=1;j+=2){ vec2 u=uv,l=tangent(uv)*float(j);
-    for(int i=1;i<=7;i++){ vec2 t=tangent(u); if(dot(t,l)<0.) t=-t; u+=t*px; l=t;
-      float k=exp(-float(i*i)/24.); s+=k*texture(uImg,u).r; w+=k; } }
+    for(int i=1;i<=5;i++){ vec2 t=tangent(u); if(dot(t,l)<0.) t=-t; u+=t*px; l=t;
+      float k=exp(-float(i*i)/16.); s+=k*texture(uImg,u).r; w+=k; } }
   o=vec4(s/w,texture(uImg,uv).gb,1.); }`,
 // Snap the coarse person mask to real colour edges
 mask: HEAD + `
-uniform sampler2D uImg,uMask; uniform float uMirror,uHave;
+uniform sampler2D uImg,uMask; uniform float uMirror,uHave; uniform vec4 uTurn; uniform vec2 uMove; // follow the head since the mask was made
 void main(){ if(uHave<.5){ o=vec4(0.); return; }
   vec3 c=texture(uImg,uv).rgb; vec4 s=vec4(0.); float w=0.;
-  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
-    vec2 u=uv+vec2(x,y)*px*3.; vec3 e=texture(uImg,u).rgb-c; vec2 m=u; if(uMirror>.5) m.x=1.-m.x;
+  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ if(((x+y)&1)!=0) continue;
+    vec2 u=uv+vec2(x,y)*px*3.; vec3 e=texture(uImg,u).rgb-c; vec2 m=vec2(dot(uTurn.xy,u),dot(uTurn.zw,u))+uMove; if(uMirror>.5) m.x=1.-m.x;
     float k=exp(-dot(e,e)/.012-float(x*x+y*y)/6.); s+=k*texture(uMask,m); w+=k; }
   o=s/w; }`,
 };
@@ -110,7 +113,7 @@ vec3 autoLevel(vec3 c){ return clamp((c-.03)*1.1,0.,1.); }
 
 // One entry per style: smoothing settings for the shared passes, then its look.
 const LOOKS = {
-springfield: { flat:3, sr:.13, se:1.25, eye:0, code:`
+springfield: { flat:2, sr:.13, se:1.25, eye:0, code:`
 void main(){
   vec3 c=autoLevel(texture(uFlat,uv).rgb); vec4 m=maskAt(uv); vec3 f=feat(uv);
   vec3 h=hsv(c); h.z=steps(pow(h.z,.72),4.,7.);
@@ -129,7 +132,7 @@ void main(){
   float line=max(ink(uv,.16,.34),outline(uv,1.6)); line*=mix(1.,.8,m.x);
   o=vec4(mix(col,vec3(.07,.05,.06),line),1.);
 }`},
-anime: { flat:3, sr:.11, se:1.0, eye:.34, code:`
+anime: { flat:2, sr:.11, se:1.0, eye:.34, code:`
 void main(){
   vec3 c=autoLevel(texture(uFlat,uv).rgb); vec3 soft=texture(uSoft,uv).rgb; vec4 m=maskAt(uv); vec3 f=feat(uv);
   vec3 h=hsv(c); float v=pow(h.z,.75); float q=steps(v,5.,5.);
@@ -166,13 +169,9 @@ void main(){
   float line=max(ink(uv,.20,.55)*.85,outline(uv,1.2)*.65); col=mix(col,col*vec3(.36,.24,.24),line);
   vec3 glow=pow(soft,vec3(1.5))*vec3(1.05,.92,.72); col=1.-(1.-col)*(1.-glow*.34);
   float d=length((uv-vec2(.5,.42))*vec2(uAspect,1.)); col*=mix(vec3(1.05,1.02,.95),vec3(.66,.60,.86),smoothstep(.25,.85,d));
-  // drifting pixie dust
-  for(int i=0;i<14;i++){ float n=float(i); vec2 s=vec2(hash(vec2(n,3.)),fract(hash(vec2(n,9.))-uTime*(.012+.02*hash(vec2(n,5.)))));
-    s.x+=.03*sin(uTime*.6+n); vec2 e=(uv-s)*vec2(uAspect,1.); float tw=.5+.5*sin(uTime*2.3+n*2.1);
-    float g=exp(-dot(e,e)*26000.)+.7*exp(-abs(e.x*e.y)*2.2e5-dot(e,e)*5000.); col+=vec3(1.,.93,.65)*g*tw*(1.-m.x); }
   o=vec4(clamp(col,0.,1.),1.);
 }`},
-steamboat: { flat:3, sr:.14, se:1.5, eye:0, code:`
+steamboat: { flat:2, sr:.14, se:1.5, eye:0, code:`
 void main(){
   float T=floor(uTime*18.); vec2 j=(vec2(hash(vec2(T,1.)),hash(vec2(T,2.)))-.5)*vec2(.0022,.0034); vec2 u=uv+j;
   vec3 c=autoLevel(texture(uFlat,u).rgb); vec3 soft=texture(uSoft,u).rgb; vec4 m=maskAt(u); vec3 f=feat(u);
@@ -194,7 +193,7 @@ void main(){
   vec2 v=(uv-.5)*vec2(.92,.86); g*=1.-smoothstep(.36,.66,length(v))*.72;
   o=vec4(clamp(g,0.,1.)*vec3(1.,.985,.95),1.);
 }`},
-comic: { flat:3, sr:.13, se:1.35, eye:0, code:`
+comic: { flat:2, sr:.13, se:1.35, eye:0, code:`
 float dots(vec2 p,float a,float amt){ mat2 r=mat2(cos(a),-sin(a),sin(a),cos(a)); vec2 q=fract(r*p)-.5; float rad=sqrt(clamp(amt,0.,1.))*.72; return smoothstep(rad+.07,rad-.07,length(q)); }
 void main(){
   vec3 c=autoLevel(texture(uFlat,uv).rgb); vec4 m=maskAt(uv); vec3 f=feat(uv); float L=pow(lum(c),.8);
@@ -227,7 +226,7 @@ void main(){
 class CartoonEngine {
   constructor(canvas) {
     this.canvas = canvas;
-    const gl = this.gl = canvas.getContext('webgl2', { alpha:false, antialias:false, depth:false, powerPreference:'high-performance', preserveDrawingBuffer:true });
+    const gl = this.gl = canvas.getContext('webgl2', { alpha:false, antialias:false, depth:false, powerPreference:'high-performance' });
     if (!gl) throw new Error('webgl2');
     this.half = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -272,10 +271,11 @@ class CartoonEngine {
     if (w === this.w && h === this.h) return;
     const gl = this.gl;
     if (this.t) for (const t of Object.values(this.t)) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
-    this.w = w; this.h = h; const q = [w >> 2 || 1, h >> 2 || 1];
-    this.t = { raw:this.target(w,h), now:this.target(w,h), old:this.target(w,h), f1:this.target(w,h,this.half), f2:this.target(w,h,this.half),
-      a:this.target(w,h), b:this.target(w,h), ink1:this.target(w,h), ink:this.target(w,h), mask:this.target(w,h), s1:this.target(...q), soft:this.target(...q) };
-    this.fresh = true;
+    this.w = w; this.h = h; const q = [w >> 3 || 1, h >> 3 || 1], z = [w >> 1, h >> 1];
+    this.t = { raw:this.target(w,h), now:this.target(w,h), old:this.target(w,h), f1:this.target(...z,this.half), f2:this.target(...z,this.half),
+      a:this.target(w,h), b:this.target(w,h), ink1:this.target(w,h), ink:this.target(w,h), mask:this.target(...z), s1:this.target(...q), soft:this.target(...q) };
+    for (let i = 0; i < 8; i++) this.t['frame' + i] = this.target(w, h);
+    this.frames = []; this.next = 0; this.fresh = true;
   }
   pass(prog, out, tex, uni = {}) {
     const gl = this.gl, { p, u } = prog; gl.useProgram(p);
@@ -283,7 +283,7 @@ class CartoonEngine {
     gl.viewport(0, 0, out ? out.w : this.canvas.width, out ? out.h : this.canvas.height);
     let i = 0;
     for (const k in tex) if (u[k]) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[k].tex || tex[k]); gl.uniform1i(u[k].loc, i++); }
-    const all = { px: [1 / this.w, 1 / this.h], uFlipY: out ? 1 : -1, ...uni };
+    const all = { px: [1 / this.w, 1 / this.h], uTurn: [1,0,0,1], uMove: [0,0], uFlipY: out ? 1 : -1, ...uni };
     for (const k in all) { const a = u[k]; if (!a) continue; const v = all[k];
       if (a.type === gl.FLOAT) gl.uniform1f(a.loc, v); else if (a.type === gl.FLOAT_VEC2) gl.uniform2fv(a.loc, v);
       else if (a.type === gl.FLOAT_VEC3) gl.uniform3fv(a.loc, v); else gl.uniform4fv(a.loc, v); }
@@ -297,26 +297,39 @@ class CartoonEngine {
   }
   clearMask() { this.haveMask = false; this.toned = false; this.fresh = true; }
   setFeatures(canvas) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.featTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); }
-  // Shared passes. crop = [x,y,w,h] of the source in 0..1; eyes = Float32Array(24)
-  prepare(source, look, { crop, mirror, eyes, still }) {
-    const gl = this.gl, P = this.programs, t = this.t, L = LOOKS[look], m = mirror ? 1 : 0, aspect = this.w / this.h, sc = Math.max(this.w, this.h) / 960;
+  // Keep the newest picture, stamped with its time. crop = [x,y,w,h] of the source in 0..1
+  capture(source, crop, mirror, time) {
+    const gl = this.gl, i = this.next; this.next = (i + 1) % 8;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.src); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    this.pass(P.input, t.raw, { uSrc: this.src }, { uCrop: crop, uMirror: m, uAspect: aspect, uEye: eyes });
+    this.pass(this.programs.capture, this.t['frame' + i], { uSrc: this.src }, { uCrop: crop, uMirror: mirror ? 1 : 0 });
+    this.frames = this.frames.filter(f => f.i !== i); this.frames.push({ i, time });
+  }
+  // newest stored frame that is not newer than `time`
+  pick(time) { let best = this.frames[0]; for (const f of this.frames) if (f.time <= time) best = f; return best; }
+  // Shared passes. eyes = Float32Array(24) or null; move = {turn, shift} of the mask; mark = optional timing hook
+  prepare(frame, look, { mirror, eyes, move, still, mark = () => {} }) {
+    const P = this.programs, t = this.t, L = LOOKS[look], sc = Math.max(this.w, this.h) / 960; let raw = t['frame' + frame.i];
+    if (eyes) { this.pass(P.warp, t.raw, { uSrc: raw }, { uAspect: this.w / this.h, uEye: eyes }); raw = t.raw; }
     [t.now, t.old] = [t.old, t.now];
-    this.pass(P.temporal, t.now, { uCur: t.raw, uPrev: t.old }, { uKeep: this.fresh || still ? 0 : .6 }); this.fresh = false;
+    this.pass(P.temporal, t.now, { uCur: raw, uPrev: t.old }, { uKeep: this.fresh || still ? 0 : .6 }); this.fresh = false;
+    const hp = [1 / t.f1.w, 1 / t.f1.h];
     this.pass(P.tensor, t.f2, { uImg: t.now });
-    this.pass(P.blur, t.f1, { uImg: t.f2 }, { uDir: [1,0], uSigma: 2.4 });
-    this.pass(P.blur, t.f2, { uImg: t.f1 }, { uDir: [0,1], uSigma: 2.4 });
-    const F = t.f2, sd = Math.max(1.6, 3.4 * sc); let img = t.now;
+    this.pass(P.blur, t.f1, { uImg: t.f2 }, { px: hp, uDir: [1,0], uSigma: 1.3 });
+    this.pass(P.blur, t.f2, { uImg: t.f1 }, { px: hp, uDir: [0,1], uSigma: 1.3 }); mark('edges');
+    const F = t.f2, sd = Math.max(1.5, 3.4 * sc); let img = t.now;
     for (let i = 0; i < L.flat; i++) {
       this.pass(P.bilateral, t.a, { uImg: img, uFlow: F }, { uAlong: 0, uSd: sd, uSr: L.sr });
       this.pass(P.bilateral, t.b, { uImg: t.a, uFlow: F }, { uAlong: 1, uSd: sd, uSr: L.sr }); img = t.b;
-      if (i === 0) { this.pass(P.dog, t.ink1, { uImg: t.b, uFlow: F }, { uSe: Math.max(.8, L.se * (.45 + .55 * sc)) }); this.pass(P.stroke, t.ink, { uImg: t.ink1, uFlow: F }); }
+      if (i === 0) { mark('flatten'); this.pass(P.dog, t.ink1, { uImg: t.b, uFlow: F }, { uSe: Math.max(.8, L.se * (.45 + .55 * sc)) }); this.pass(P.stroke, t.ink, { uImg: t.ink1, uFlow: F }); mark('lines'); }
     }
-    this.pass(P.mask, t.mask, { uImg: t.now, uMask: this.maskTex }, { uMirror: m, uHave: this.haveMask ? 1 : 0 });
-    this.pass(P.blur, t.s1, { uImg: t.b }, { px: [1/t.s1.w, 1/t.s1.h], uDir: [1,0], uSigma: 6 });
-    this.pass(P.blur, t.soft, { uImg: t.s1 }, { px: [1/t.s1.w, 1/t.s1.h], uDir: [0,1], uSigma: 6 });
+    mark('flatten');
+    this.pass(P.mask, t.mask, { uImg: t.now, uMask: this.maskTex }, { uMirror: mirror ? 1 : 0, uHave: this.haveMask ? 1 : 0, uTurn: move?.turn || [1,0,0,1], uMove: move?.shift || [0,0] });
+    const sp = [1 / t.s1.w, 1 / t.s1.h];
+    this.pass(P.blur, t.s1, { uImg: t.b }, { px: sp, uDir: [1,0], uSigma: 3 });
+    this.pass(P.blur, t.soft, { uImg: t.s1 }, { px: sp, uDir: [0,1], uSigma: 3 }); mark('mask');
   }
+  // wait for the graphics chip; used only by the debug report
+  finish() { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); }
   paint(look, time, face) {
     const t = this.t, T = this.tone, prog = this.programs['look_' + look] ||= this.build(STYLE_HEAD + LOOKS[look].code);
     this.pass(prog, null, { uFlat: t.b, uInk: t.ink, uSoft: t.soft, uMask: t.mask, uFeat: this.featTex },
