@@ -55,12 +55,12 @@ h1{font:400 clamp(38px,11vw,52px)/1 "Lilita One",Nunito,sans-serif;margin:0 auto
   <p>Point your phone at anything and see it as a cartoon, live. Swipe to change style.</p>
   <div id="problem" hidden role="alert"><h2 id="ph"></h2><p id="pp"></p><div><input id="link" readonly aria-label="Link to this page" value="https://claude.ai/artifact/XW92MLsDvTYcr7Njb3bbdb"><button id="copy">Copy link</button></div></div>
   <div class="row"><button class="btn main" id="go">Start camera</button><label class="btn">Use a photo<input type="file" id="file" accept="image/*"></label></div>
-  <small>The picture stays on your phone. The first start downloads about 30 MB for face tracking.</small>
+  <small>The picture stays on your phone. The first start downloads about 30 MB for face tracking. <span class="version"></span></small>
  </div>
 </main>
 <section id="stage" hidden aria-label="Cartoon view">
  <div id="frame"><canvas id="view"></canvas>
-  <div id="top"><button class="pill" id="fx" aria-pressed="true"><i></i>Eyes</button><span class="pill" id="clock" hidden></span><button class="pill" id="speed" aria-pressed="true" title="Show or hide speed">Measuring</button></div><button class="pill" id="bug">Debug</button>
+  <div id="top"><button class="pill" id="fx" aria-pressed="true"><i></i>Eyes</button><span class="pill" id="clock" hidden></span><button class="pill" id="speed" aria-pressed="true" title="Show or hide speed">Measuring</button></div><button class="pill" id="bug">Debug <span class="version"></span></button>
   <div id="load" hidden>Loading face tracking<div><span id="bar"></span></div></div></div>
  <div id="dock"><div id="styles" role="radiogroup" aria-label="Cartoon style"></div>
   <div id="tools">
@@ -72,7 +72,7 @@ h1{font:400 clamp(38px,11vw,52px)/1 "Lilita One",Nunito,sans-serif;margin:0 auto
 </section>
 <section id="result" hidden aria-label="Your cartoon"><div id="rbox"><img id="rimg" alt="Your cartoon picture" hidden><video id="rvid" playsinline loop muted controls hidden></video></div>
  <div class="row"><button class="btn" id="discard">Discard</button><button class="btn main" id="save">Save</button></div></section>
-<section id="debug" hidden aria-label="Debug report"><h2>Debug report</h2>
+<section id="debug" hidden aria-label="Debug report"><h2>Debug report</h2><p>Build <span class="version"></span></p>
  <div id="dwork"><p id="dstate" role="status">Starting</p><p>This takes up to a minute. Keep the camera on the scene that looks wrong.</p></div>
  <div id="ddone"><label for="dnote">What looks wrong? (optional)</label><textarea id="dnote" rows="2"></textarea>
   <label id="dpl"><input type="checkbox" id="dpic"> Include two small camera pictures</label>

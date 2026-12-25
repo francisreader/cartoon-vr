@@ -1,6 +1,6 @@
 'use strict';
 {
-const VERSION = '2026-12-25b';
+const VERSION = '0.3.0'; // raise with every build, and add a line to CHANGELOG.md
 const $ = id => document.getElementById(id);
 const STYLES = [['springfield','Springfield'],['anime','Anime'],['fairytale','Fairy tale'],['steamboat','Steamboat 1928'],['comic','Comic book'],['pencil','Pencil']];
 const view = $('view'), g = view.getContext('2d', { alpha:false }), video = $('video'), glc = document.createElement('canvas');
@@ -12,6 +12,8 @@ let downloads = null, db = null, gen = 0, analysed = false, people = false, last
 let work = store.get('work', 560), ceiling = 800, dirty = true, thumbAt = 0, thumbN = 0, lastVideo = -1, crop = [0,0,1,1];
 const note = t => { lastErrors.push(String(t).slice(0, 300)); lastErrors = lastErrors.slice(-12); };
 addEventListener('error', e => note(e.message)); addEventListener('unhandledrejection', e => note(e.reason?.message || e.reason));
+
+for (const e of document.querySelectorAll('.version')) e.textContent = 'v' + VERSION;
 
 /* ---------- styles row ---------- */
 $('styles').innerHTML = STYLES.map(([id, name]) => `<button role="radio" id="s-${id}" data-id="${id}"><canvas width="112" height="112"></canvas><span>${name}</span><small hidden></small></button>`).join('');
