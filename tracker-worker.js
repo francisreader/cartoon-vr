@@ -10,10 +10,19 @@ async function bytes(name, onBytes) {
   const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
 }
 
+// Some hosts refuse model file types: fall back to a base64 text copy, if one is hosted (see README)
+async function model(name, onBytes) {
+  try { return await bytes(name, onBytes); } catch {
+    const t = await bytes(name + '.b64.txt', n => onBytes(n * .75)), out = new Uint8Array(Math.floor(t.length / 4) * 3), dec = new TextDecoder(); let o = 0;
+    for (let i = 0; i < t.length; i += 65536) { const b = atob(dec.decode(t.subarray(i, i + 65536))); for (let j = 0; j < b.length; j++) out[o++] = b.charCodeAt(j); }
+    return out.slice(0, o);
+  }
+}
+
 async function init(force) {
   let got = 0; const TOTAL = 29.7e6, prog = n => { got += n; postMessage({ type: 'progress', value: Math.min(.99, got / TOTAL) }); };
   const [{ FaceLandmarker, ImageSegmenter }, wasm, fm, sm] = await Promise.all([import(new URL('vision_bundle.mjs', base).href),
-    bytes('vision_wasm_internal.wasm', prog), bytes('face_landmarker.task', prog), bytes('selfie_multiclass_256x256.tflite', prog)]);
+    bytes('vision_wasm_internal.wasm', prog), model('face_landmarker.task', prog), model('selfie_multiclass_256x256.tflite', prog)]);
   const files = { wasmLoaderPath: new URL('vision_wasm_internal.js', base).href, wasmBinaryPath: new URL('vision_wasm_internal.wasm', base).href };
   try { const u = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })); await (await fetch(u)).body.cancel(); files.wasmBinaryPath = u; } catch {} // where blob: fetches are blocked, use the file itself
   const make = async d => {

@@ -15,6 +15,10 @@ A phone web app that redraws the live camera view as a cartoon. Six styles: Spri
 
 There is no build step. Serve the folder and open it: `python3 -m http.server 8000`, then http://localhost:8000. Browsers only allow the camera on `localhost` or over HTTPS, so a phone needs an HTTPS address.
 
+## Hosts that refuse model files
+
+Some hosts do not serve `.task` or `.tflite` files. The worker then looks for a base64 copy next to each one. Make them with `for f in vendor/*.task vendor/*.tflite; do base64 -w0 $f > $f.b64.txt; done`.
+
 ## Add a style
 
 Add an entry to `LOOKS` in `engine.js`, then its name to `STYLES` in `app.js`. For drawn eyes, add a `draw_<style>` method in `faces.js`.
